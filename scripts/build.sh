@@ -27,7 +27,7 @@ case "${1:-}" in
     ;;
   bootstrap)
     cd source
-    run bootstrap ./mach --no-interactive bootstrap --application-choice=mobile_android_artifact_mode --no-system-changes
+    run bootstrap ./mach --no-interactive bootstrap --application-choice=mobile_android_artifact_mode
     cat > mozconfig <<'CONFIG'
 ac_add_options --enable-project=mobile/android
 ac_add_options --enable-artifact-builds
