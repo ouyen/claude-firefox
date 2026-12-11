@@ -32,6 +32,7 @@ case "${1:-}" in
 ac_add_options --enable-project=mobile/android
 ac_add_options --enable-artifact-builds
 ac_add_options --target=aarch64
+ac_add_options --with-android-sdk="$HOME/.mozbuild/android-sdk-linux"
 ac_add_options --disable-tests
 mk_add_options MOZ_OBJDIR=@TOPSRCDIR@/obj-claude
 mk_add_options MOZ_MAKE_FLAGS=-j4
