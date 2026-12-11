@@ -1,0 +1,8 @@
+.upstream/
+logs/
+source/
+artifacts/
+__pycache__/
+*.p12
+*.jks
+.env

@@ -1,0 +1,262 @@
+--- a/mobile/android/fenix/app/build.gradle
++++ b/mobile/android/fenix/app/build.gradle
+@@ -48,11 +48,11 @@
+             arg("room.schemaLocation", "$projectDir/schemas".toString())
+         }
+ 
+-        applicationId "org.mozilla"
++        applicationId "org.mozilla.firefox.claude"
+         minSdk config.minSdkVersion
+         targetSdk config.targetSdkVersion
+-        versionCode 1
+-        versionName Config.generateDebugVersionName()
++        versionCode (2016200200 + Integer.parseInt(System.getenv("CLAUDE_BUILD_NUMBER") ?: "0"))
++        versionName "162.0-claude.${System.getenv('CLAUDE_BUILD_NUMBER') ?: 'local'}"
+         vectorDrawables.useSupportLibrary = true
+         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+         testInstrumentationRunnerArguments clearPackageData: 'true'
+@@ -111,7 +111,7 @@
+         debug {
+             shrinkResources = false
+             minifyEnabled = false
+-            applicationIdSuffix ".fenix.debug"
++            applicationIdSuffix ""
+             resValue "bool", "IS_DEBUG", "true"
+             pseudoLocalesEnabled = true
+         }
+@@ -247,7 +247,7 @@
+             if (project.hasProperty("benchmarkTest")) {
+                 include "arm64-v8a"
+             } else {
+-                include "armeabi-v7a", "arm64-v8a", "x86_64"
++                include "arm64-v8a"
+                 if (gradle.mozconfig.substs.MOZILLA_OFFICIAL || System.getenv("MOZ_BUILD_CONFIG_LINT") == "1") {
+                     universalApk true
+                 }
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/FenixApplication.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/FenixApplication.kt
+@@ -161,6 +161,7 @@
+ @Suppress("Registered", "TooManyFunctions", "LargeClass")
+ open class FenixApplication : Application(), Provider, ThemeProvider {
+     init {
++        ClaudeEnvironment.applyDefaults()
+         // [TIMER] Record startup timestamp as early as reasonable with some degree of consistency.
+         //
+         // Measured after:
+@@ -205,6 +206,7 @@
+     }
+ 
+     override fun attachBaseContext(base: Context) {
++        ClaudeEnvironment.applyDefaults()
+         // Sets the locale information. Other threads do not have locale aware needs
+         if (base.isMainProcess()) {
+             val localeAwareContext = LocaleManager.onAttachBaseContext(base)
+@@ -1311,6 +1313,7 @@
+     }
+ 
+     override fun onConfigurationChanged(config: android.content.res.Configuration) {
++        ClaudeEnvironment.applyDefaults()
+         if (isMainProcess()) {
+             // We can only do this on the main process as resetAfter will access components.core, which
+             // will initialize the engine and create an additional GeckoRuntime from the Gecko
+--- a/mobile/android/android-components/components/support/locale/src/main/java/mozilla/components/support/locale/LocaleManager.kt
++++ b/mobile/android/android-components/components/support/locale/src/main/java/mozilla/components/support/locale/LocaleManager.kt
+@@ -34,8 +34,8 @@
+      * @return A new Context object for whose resources are adjusted to match the new [language].
+      */
+     fun setNewLocale(context: Context, localeUseCase: LocaleUseCases? = null, locale: Locale?): Context {
+-        Storage.save(context, locale?.toLanguageTag())
+-        notifyStore(locale, localeUseCase)
++        Storage.save(context, Locale.US.toLanguageTag())
++        notifyStore(Locale.US, localeUseCase)
+ 
+         return onConfigurationChanged(context)
+     }
+@@ -46,7 +46,7 @@
+      * @return The current selected locale. If the app is following the system default then this value will be null.
+      */
+     fun getCurrentLocale(context: Context): Locale? {
+-        return Storage.getLocale(context)?.toLocale()
++        return Locale.US
+     }
+ 
+     /**
+@@ -69,8 +69,7 @@
+ 
+     /** Returns the locale set by the system */
+     fun getSystemDefault(): Locale {
+-        val config = Resources.getSystem().configuration
+-        return ConfigurationCompat.getLocales(config).get(0) ?: Locale.getDefault()
++        return Locale.US
+     }
+ 
+     /**
+@@ -125,7 +124,7 @@
+     }
+ 
+     private fun updateSystemLocale(locale: Locale) {
+-        Locale.setDefault(locale)
++        Locale.setDefault(Locale.US)
+     }
+ 
+     /**
+--- a/mobile/android/geckoview/src/main/java/org/mozilla/geckoview/GeckoRuntimeSettings.java
++++ b/mobile/android/geckoview/src/main/java/org/mozilla/geckoview/GeckoRuntimeSettings.java
+@@ -449,7 +449,7 @@
+      * @return The builder instance.
+      */
+     public @NonNull Builder locales(final @Nullable String[] requestedLocales) {
+-      getSettings().mRequestedLocales = requestedLocales;
++      getSettings().mRequestedLocales = new String[] {"en-US"};
+       return this;
+     }
+ 
+@@ -1489,7 +1489,7 @@
+    * @param requestedLocales An ordered list of locales in Gecko format ("en-US").
+    */
+   public void setLocales(final @Nullable String[] requestedLocales) {
+-    mRequestedLocales = requestedLocales;
++    mRequestedLocales = new String[] {"en-US"};
+     commitLocales();
+   }
+ 
+@@ -1532,6 +1532,7 @@
+   }
+ 
+   private void commitLocales() {
++    mRequestedLocales = new String[] {"en-US"};
+     final GeckoBundle data = new GeckoBundle(1);
+     if (mRequestedLocales != null) {
+       // Requested locales should be in language or language-region format
+@@ -1550,26 +1551,7 @@
+   }
+ 
+   private String computeAcceptLanguages() {
+-    final LinkedHashMap<String, String> locales = new LinkedHashMap<>();
+-
+-    // Explicitly-set app prefs come first:
+-    if (mRequestedLocales != null) {
+-      for (final String locale : mRequestedLocales) {
+-        // Requested locales should be in language or language-region format
+-        final String normalizedLocale =
+-            LocaleUtils.getLanguageRegionLocale(Locale.forLanguageTag(locale));
+-        locales.put(normalizedLocale.toLowerCase(Locale.ROOT), normalizedLocale);
+-      }
+-    }
+-    // OS prefs come second:
+-    for (final String locale : getSystemLocalesForAcceptLanguage()) {
+-      final String localeLowerCase = locale.toLowerCase(Locale.ROOT);
+-      if (!locales.containsKey(localeLowerCase)) {
+-        locales.put(localeLowerCase, locale);
+-      }
+-    }
+-
+-    return TextUtils.join(",", locales.values());
++    return "en-US,en";
+   }
+ 
+   private static String[] getSystemLocalesForAcceptLanguage() {
+--- a/mobile/android/geckoview/src/main/java/org/mozilla/gecko/GeckoThread.java
++++ b/mobile/android/geckoview/src/main/java/org/mozilla/gecko/GeckoThread.java
+@@ -310,6 +310,15 @@
+   }
+ 
+   private static void loadGeckoLibs(final Context context) {
++    // Claude Firefox: every Gecko process, before loading libxul / initializing ICU.
++    try {
++      android.system.Os.setenv("TZ", "America/New_York", true);
++    } catch (android.system.ErrnoException e) {
++      throw new IllegalStateException("Cannot initialize Claude Firefox timezone", e);
++    }
++    java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone("America/New_York"));
++    java.util.Locale.setDefault(java.util.Locale.US);
++    android.os.LocaleList.setDefault(new android.os.LocaleList(java.util.Locale.US));
+     GeckoLoader.loadSQLiteLibs(context);
+     GeckoLoader.loadNSSLibs(context);
+     GeckoLoader.loadGeckoLibs(context);
+--- a/mobile/android/geckoview/src/main/java/org/mozilla/geckoview/GeckoRuntime.java
++++ b/mobile/android/geckoview/src/main/java/org/mozilla/geckoview/GeckoRuntime.java
+@@ -533,6 +533,14 @@
+       }
+     }
+ 
++    // Claude Firefox: applied before GeckoThread.init(), including first launch.
++    prefs.put("intl.accept_languages", "en-US, en");
++    prefs.put("intl.locale.requested", "en-US");
++    prefs.put("media.peerconnection.enabled", false);
++    prefs.put("media.peerconnection.ice.default_address_only", true);
++    prefs.put("network.http.http3.enable", false);
++    prefs.put("network.dns.disablePrefetch", true);
++
+     final GeckoProcessManager pm = GeckoProcessManager.getInstance();
+     // Process-selection related environment variables must be applied before GeckoThread starts and
+     // XPCOMEventTarget.launcherThread() blocks are run.
+--- a/mobile/shared/components/geckoview/GeckoViewStartup.sys.mjs
++++ b/mobile/shared/components/geckoview/GeckoViewStartup.sys.mjs
+@@ -164,6 +164,28 @@
+     switch (aTopic) {
+       case "content-process-ready-for-script":
+       case "app-startup": {
++        // Claude Firefox: lock the default branch before consumers start networking.
++        // Parent prefs and their lock state are propagated to child processes.
++        if (Services.appinfo.processType === Services.appinfo.PROCESS_TYPE_DEFAULT) {
++          const defaults = Services.prefs.getDefaultBranch("");
++          const policy = {
++            "intl.accept_languages": "en-US, en",
++            "intl.locale.requested": "en-US",
++            "media.peerconnection.enabled": false,
++            "media.peerconnection.ice.default_address_only": true,
++            "network.http.http3.enable": false,
++            "network.dns.disablePrefetch": true
++};
++          for (const [name, value] of Object.entries(policy)) {
++            if (typeof value === "boolean") {
++              defaults.setBoolPref(name, value);
++            } else {
++              defaults.setStringPref(name, value);
++            }
++            Services.prefs.lockPref(name);
++          }
++        }
++
+         GeckoViewUtils.addLazyGetter(this, "GeckoViewConsole", {
+           module: "resource://gre/modules/GeckoViewConsole.sys.mjs",
+         });
+--- a/mobile/android/app/geckoview-prefs.js
++++ b/mobile/android/app/geckoview-prefs.js
+@@ -387,3 +387,11 @@
+ pref("browser.ipProtection.enabled", true);
+ pref("browser.ipProtection.guardian.endpoint", "https://vpn.mozilla.org/");
+ pref("toolkit.ipProtection.android.authProvider", "fxa");
++
++// Claude Firefox built-in defaults. Also locked by GeckoViewStartup.
++pref("intl.accept_languages", "en-US, en");
++pref("intl.locale.requested", "en-US");
++pref("media.peerconnection.enabled", false);
++pref("media.peerconnection.ice.default_address_only", true);
++pref("network.http.http3.enable", false);
++pref("network.dns.disablePrefetch", true);
+--- /dev/null
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/ClaudeEnvironment.kt
+@@ -0,0 +1,21 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
++package org.mozilla.fenix
++
++import android.os.LocaleList
++import android.system.Os
++import java.util.Locale
++import java.util.TimeZone
++
++/** Per-process settings only. Does not change Android system configuration. */
++internal object ClaudeEnvironment {
++    fun applyDefaults() {
++        Os.setenv("TZ", "America/New_York", true)
++        TimeZone.setDefault(TimeZone.getTimeZone("America/New_York"))
++        Locale.setDefault(Locale.US)
++        Locale.setDefault(Locale.Category.DISPLAY, Locale.US)
++        Locale.setDefault(Locale.Category.FORMAT, Locale.US)
++        LocaleList.setDefault(LocaleList(Locale.US))
++    }
++}

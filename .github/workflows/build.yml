@@ -1,0 +1,62 @@
+name: Build Claude Firefox ARM64
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/build.yml'
+      - 'scripts/**'
+      - 'patches/**'
+      - 'tests/**'
+      - 'upstream.env'
+permissions:
+  contents: read
+concurrency:
+  group: claude-firefox-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    env:
+      MOZBUILD_STATE_PATH: /home/runner/.mozbuild
+      CLAUDE_BUILD_NUMBER: ${{ github.run_number }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Restore dependency cache
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/wrapper
+            ~/.mozbuild/package-frontend
+          key: claude-162-arm64-${{ runner.os }}-${{ hashFiles('upstream.env') }}
+      - name: Prepare pinned source and policy
+        run: scripts/build.sh prepare
+      - name: Bootstrap Android artifact toolchain
+        run: scripts/build.sh bootstrap
+      - name: Compile Java, Kotlin, resources and Gecko JS
+        run: scripts/build.sh compile
+      - name: Sign and verify APK
+        env:
+          ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: scripts/build.sh package
+      - name: Upload APK
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: Claude-Firefox-arm64-${{ github.run_number }}
+          path: artifacts/
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+      - name: Upload build logs
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: build-logs-${{ github.run_number }}-${{ github.run_attempt }}
+          path: logs/
+          retention-days: 7
+          if-no-files-found: ignore
